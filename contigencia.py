@@ -1,30 +1,14 @@
+import re
 import os
 import time as t
+import shutil
 import datetime
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
 from email import encoders
-from playwright.sync_api import Playwright, sync_playwright
-
-
-def _get_required_env(var_name: str) -> str:
-    value = os.getenv(var_name)
-    if not value:
-        raise RuntimeError(f"Variavel de ambiente obrigatoria ausente: {var_name}")
-    return value
-
-
-def _split_recipients(raw_value: str) -> list[str]:
-    return [item.strip() for item in raw_value.split(",") if item.strip()]
-
-
-def _destination_folder() -> str:
-    # Em VPS normalmente nao existe unidade mapeada (como Z:).
-    # Permite configurar um destino customizado via variavel de ambiente.
-    default_folder = os.path.join(os.getcwd(), "saida_contingencia")
-    return os.getenv("AGENDA_CONTINGENCIA_DIR", default_folder)
+from playwright.sync_api import Playwright, sync_playwright, expect
 
 def run(playwright: Playwright) -> None:
     # Obtém a data e hora atuais
@@ -34,12 +18,9 @@ def run(playwright: Playwright) -> None:
     # Define o nome do arquivo com base na data e hora atuais
     new_filename = f"{formatted_time}_AGENDA_DE_PRAZOS_CONTINGÊNCIA.xlsx"
 
-    # Inicializa o navegador em modo headless para execucao sem interface grafica.
-    browser = playwright.chromium.launch(
-        headless=True,
-        args=["--no-sandbox", "--disable-dev-shm-usage"],
-    )
-    context = browser.new_context(accept_downloads=True)
+    # Inicializa o navegador
+    browser = playwright.chromium.launch(headless=True)  # Define headless=False se quiser ver o navegador
+    context = browser.new_context()
     page = context.new_page()
 
     try:
@@ -49,9 +30,9 @@ def run(playwright: Playwright) -> None:
         # Faz login
         page.locator("div").filter(has_text="person Usuário").nth(3).click()
         page.locator("#Usuario").click()
-        page.locator("#Usuario").fill(_get_required_env("AGENDA_USUARIO"))
+        page.locator("#Usuario").fill("Daniel Duarte")
         page.locator("#Usuario").press("Tab")
-        page.locator("#Senha").fill(_get_required_env("AGENDA_SENHA"))
+        page.locator("#Senha").fill("Dsilva@2024")
         page.get_by_role("button", name="Acessar").click()
 
         # Navega até o relatório
@@ -79,21 +60,24 @@ def run(playwright: Playwright) -> None:
         page.wait_for_selector("xpath=/html/body/div[4]/div[1]/form[1]/div[3]/button[1]", timeout=5000)
         t.sleep(1)  # Espera 1 segundo para garantir que a página carregou
         # Clica no botão de imprimir relatório
-        # Aguarda o download (maximo 5 minutos)
+        page.locator("xpath=/html/body/div[4]/div[1]/form[1]/div[3]/button[1]").click()
+        t.sleep(1)  # Espera 1 segundo para garantir que a página carregou
+        # Aguarda o download (máximo 5 minutos)
         try:
             with page.expect_download(timeout=300000) as download_info:
-                page.locator("xpath=/html/body/div[4]/div[1]/form[1]/div[3]/button[1]").click()
+                page.wait_for_timeout(3000)  # Pequena espera após o clique para iniciar o download
             download = download_info.value
+            download_path = download.path()
 
             # Define os caminhos
-            destination_folder = _destination_folder()
+            destination_folder = r"Z:\AGENDA DE PRAZOS - CONTINGÊNCIA"
             destination_path = os.path.join(destination_folder, new_filename)
 
             # Cria a pasta de destino se não existir
             os.makedirs(destination_folder, exist_ok=True)
 
-            # Salva o arquivo baixado no destino final.
-            download.save_as(destination_path)
+            # Copia e renomeia o arquivo
+            shutil.copy(download_path, destination_path)
 
             # Remove arquivos D+15
             fifteen_days_ago = current_time - datetime.timedelta(days=15)
@@ -109,12 +93,10 @@ def run(playwright: Playwright) -> None:
                         continue
 
             # Configura o e-mail
-            sender_email = _get_required_env("AGENDA_EMAIL_REMETENTE")
-            password = _get_required_env("AGENDA_EMAIL_SENHA")
-            recipients = _split_recipients(_get_required_env("AGENDA_EMAIL_PARA"))
-            cc_recipients = _split_recipients(os.getenv("AGENDA_EMAIL_CC", ""))
-            smtp_host = os.getenv("AGENDA_SMTP_HOST", "suitesmtp.penso.com.br")
-            smtp_port = int(os.getenv("AGENDA_SMTP_PORT", "465"))
+            sender_email = "daniel.silva@sfa.adv.br"  # Substitua pelo seu e-mail
+            password = "Dan13l@0107"  # Substitua pela sua senha
+            recipients = ["daniel.silva@sfa.adv.br"]
+            cc_recipients = ["orion.cavalcante@sfa.adv.br", "mateus.estevam@sfa.adv.br"]
             
             msg = MIMEMultipart()
             msg['From'] = sender_email
@@ -140,7 +122,7 @@ def run(playwright: Playwright) -> None:
             msg.attach(part)
 
             # Envia o e-mail
-            with smtplib.SMTP_SSL(smtp_host, smtp_port) as server:
+            with smtplib.SMTP_SSL("suitesmtp.penso.com.br", 465) as server:  # Ajuste para seu provedor de e-mail
                 server.login(sender_email, password)
                 server.send_message(msg)
             
@@ -156,6 +138,5 @@ def run(playwright: Playwright) -> None:
         context.close()
         browser.close()
 
-if __name__ == "__main__":
-    with sync_playwright() as playwright:
-        run(playwright)
+with sync_playwright() as playwright:
+    run(playwright)
