@@ -32,7 +32,7 @@ def run(playwright: Playwright) -> None:
         page.locator("#Usuario").click()
         page.locator("#Usuario").fill("Daniel Duarte")
         page.locator("#Usuario").press("Tab")
-        page.locator("#Senha").fill("Dsilva@2024")
+        page.locator("#Senha").fill("")
         page.get_by_role("button", name="Acessar").click()
 
         # Navega até o relatório
